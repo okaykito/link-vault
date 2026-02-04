@@ -1,10 +1,6 @@
 //I believe axum is kinda like Express for Rust, will check once
 use axum::{
-    routing::{get, post},
-    Router,
-    extract::State,
-    Json, 
-    http::StatusCode,
+    Json, Router, extract::{Path, State}, http::StatusCode, response::Redirect, routing::{get, post}
 };
 
 use redis::{
@@ -62,6 +58,7 @@ async fn main() {
     let app = Router::new()
         .route("/", get(home))
         .route("/shorten", post(shorten_url))
+        .route("/:short_code", get(redirect_url))
         .with_state(state);
 
     //running server on lh:3000
@@ -100,7 +97,7 @@ async fn shorten_url(
             .set_ex(&short_code, &payload.url, expiry)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-        print!("Shortened URL: {} -> {}", payload.url, short_code);
+        println!("Shortened URL: {} -> {}", payload.url, short_code);
 
         let response = ShortenResponse {
             short_code: short_code.clone(),
@@ -110,4 +107,30 @@ async fn shorten_url(
         };
 
         Ok(Json(response))
+}
+
+async fn redirect_url(
+    State(state): State<AppState>,
+    Path(short_code): Path<String>,
+) -> Result<Redirect, StatusCode> 
+    { 
+        let mut con = state.redis_client
+            .get_connection()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+        let original_url: Option<String> = con
+            .get(&short_code)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            
+        match original_url {
+            Some(url) => {
+                println!("Redirecting {} -> {}", short_code, url);
+                Ok(Redirect::permanent(&url))
+            }
+
+            None => {
+                println!("Short code not found: {} ", short_code);
+                Err(StatusCode::NOT_FOUND)
+            }
+        }
 }
